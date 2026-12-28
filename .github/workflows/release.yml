@@ -2,11 +2,16 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag to build and release, e.g. v0.7.1
+        required: true
 
 permissions: {}
 
 env:
-  TAG: ${{ github.ref_name }}
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   # Everything that runs code of others, such as the build scripts of libraries, happens here and may only read.
@@ -20,6 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ env.TAG }}
           persist-credentials: false
       - name: The tag, the program and the changelog agree
         run: |
