@@ -69,6 +69,8 @@ pub enum Msg {
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
+    /// A chat answer, or what went wrong, for the chat it was asked in.
+    ChatReply(u64, Result<String, String>),
 }
 
 /// A way back to the interface's thread, which it wakes up.
@@ -323,6 +325,17 @@ pub fn weather(link: &Link, t: &Town) {
     );
     let link = link.clone();
     thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
+}
+
+/// Ask one OpenAI-compatible endpoint for a reply. The answer comes back on
+/// the UI thread; the panel shows "Thinking…" until then.
+pub fn chat(link: &Link, id: u64, provider: smooth_core::chat::Provider, model: String, history: Vec<smooth_core::chat::Message>, system: String, max_tokens: u32) {
+    let link = link.clone();
+    thread("chat", move || {
+        let body = serde_json::to_vec(&smooth_core::chat::request_body(&model, &system, &history, max_tokens)).unwrap_or_default();
+        let result = os::web::post_json(&provider.chat_url(), &body, provider.bearer()).map(|t| smooth_core::chat::reply(&t)).unwrap_or_else(|e| Err(e.to_string()));
+        link.send(Msg::ChatReply(id, result));
+    });
 }
 pub fn towns(link: &Link, name: &str) {
     // It knows `zh`, but not `zh-tw`.

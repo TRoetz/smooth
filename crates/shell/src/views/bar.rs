@@ -140,6 +140,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::Chat => Some((tr("AI chat").to_string(), Act::Toggle(What::Chat))),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -439,6 +440,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             });
             f.gap(5.0);
             return;
+        }
+        Island::Chat => {
+            f.icon(g::BOLT, 14.0, if st.chat_busy { c.accent } else { c.dim });
+            f.gap(7.0);
+            let label = if st.chat_busy { tr("Thinking…").to_string() } else { st.chat_endpoint().map(|(_, m)| m.label()).unwrap_or_else(|| tr("AI chat").to_string()) };
+            f.text(&label, 12.5, 400, if st.chat_busy { c.accent } else { c.dim });
         }
         _ => {}
     }

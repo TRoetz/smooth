@@ -44,6 +44,8 @@ pub enum What {
     Menu(Menu),
     Tip(String),
     Settings(Page),
+    /// Talk to an AI endpoint.
+    Chat,
     Welcome(u8),
 }
 
@@ -71,6 +73,8 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    ChatProvider,
+    ChatModel,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,9 +90,10 @@ pub enum Page {
     Feeds,
     Privacy,
     About,
+    Chat,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Chat, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -116,6 +121,12 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The composer in the chat panel.
+    Chat,
+    ModelsFile,
+    ChatSystem,
+    ChatMax,
+    ChatEditor,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -232,6 +243,13 @@ pub enum Act {
     ColorPicker,
     Quit,
     RestartExplorer,
+    ChatOpen(u64),
+    ChatNew,
+    ChatHistory,
+    ChatSendToEditor(u64, usize),
+    ChatClear,
+    ChatProvider(String),
+    ChatModel(String, String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -433,6 +451,14 @@ pub struct State {
     /// The main one of the screens with a bar.
     pub main: isize,
     pub claude_ready: bool,
+    pub chats: smooth_core::chat::Chats,
+    pub chat_active: Option<u64>,
+    pub chat_busy: bool,
+    pub chat_error: Option<String>,
+    /// The past-chats rail, hidden until its button is clicked.
+    pub chat_history: bool,
+    /// Providers read from the models file, keys and all; never saved.
+    pub chat_models: Vec<smooth_core::chat::Provider>,
     pub autostart: bool,
 }
 
@@ -514,10 +540,25 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            chats: Default::default(),
+            chat_active: None,
+            chat_busy: false,
+            chat_history: false,
+            chat_error: None,
+            chat_models: vec![],
         }
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
+    }
+    /// The provider and model the settings name, from the models file.
+    pub fn chat_endpoint(&self) -> Option<(&smooth_core::chat::Provider, &smooth_core::chat::Model)> {
+        let p = smooth_core::chat::chosen(&self.chat_models, &self.cfg.chat.provider, &self.cfg.chat.model)?;
+        Some((p, p.model(&self.cfg.chat.model)?))
+    }
+    /// The active chat, if there is one.
+    pub fn chat(&self) -> Option<&smooth_core::chat::Chat> {
+        self.chat_active.and_then(|id| self.chats.get(id))
     }
     pub fn h24(&self) -> bool {
         use smooth_core::config::Clock;

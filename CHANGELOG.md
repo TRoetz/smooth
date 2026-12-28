@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.0
+
+### New
+
+- Chat answers are rendered as Markdown: headings, bold and italic text, lists, quotes, code blocks, and flowcharts drawn from
+  mermaid diagrams.
+- An answer can be sent to your editor: pick the program under Settings → Chat → Editor, then use the edit button on the answer.
+  Without one, the default .md program opens the file.
+- Chat answers that come back as parts, or only as a thinking model's reasoning, are shown instead of an empty bubble, and a
+  server's own error message is shown instead of a bare HTTP status.
+
+### Changed
+
+- Updates now come only from this project's own releases on GitHub, under TRoetz/smooth.
+
 ## 0.6.0
 
 ### New

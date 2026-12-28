@@ -27,6 +27,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
+        Page::Chat => (g::TEXT, tr("Chat")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
@@ -192,6 +193,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
+        Island::Chat => tr("AI chat"),
     }
 }
 
@@ -427,6 +429,36 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.order.push(Island::Ai) })));
             l.section(tr("Notifications"));
             l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
+        }
+        Page::Chat => {
+            l.section(tr("Where the answers come from"));
+            l.field(tr("Models file"), tr("A models.yml of the kind omp reads. Keys stay in it."), Field::ModelsFile, "~/.omp/agent/models.yml");
+            let providers: Vec<_> = st.chat_models.iter().filter(|p| !p.base_url.is_empty()).collect();
+            if providers.is_empty() {
+                l.note(tr("No providers were found in that file. Check the path, then reopen this page."));
+            }
+            let provider_label = if cfg.chat.provider.is_empty() { tr("Choose a provider").to_string() } else { cfg.chat.provider.clone() };
+            l.select(tr("Provider"), tr("The default endpoint"), &provider_label, providers.iter().map(|p| l.ui.p.measure(&p.name, 13.0, 600)).fold(0.0, f32::max), Menu::ChatProvider);
+            let current = st.chat_models.iter().find(|p| p.name == cfg.chat.provider);
+            let models: Vec<_> = current.map(|p| p.models.iter().collect::<Vec<_>>()).unwrap_or_default();
+            let model_label =
+                if cfg.chat.model.is_empty() { tr("Choose a model").to_string() } else { current.and_then(|p| p.model(&cfg.chat.model)).map(|m| m.label()).unwrap_or_else(|| cfg.chat.model.clone()) };
+            l.select(tr("Model"), tr("The default model, on the provider above"), &model_label, models.iter().map(|m| l.ui.p.measure(&m.label(), 13.0, 600)).fold(0.0, f32::max), Menu::ChatModel);
+            l.section(tr("Asking"));
+            l.field(tr("System prompt"), tr("Sent first, before every message"), Field::ChatSystem, tr("Be brief and helpful"));
+            l.field(tr("Max tokens"), tr("0 means the model's own limit"), Field::ChatMax, "2048");
+            l.field(tr("Editor"), tr("The program that opens an answer sent to it (empty uses the default .md app)"), Field::ChatEditor, "notepad.exe");
+            l.section(tr("On the bar"));
+            let on = cfg.bar.order.contains(&Island::Chat);
+            l.switch(
+                tr("Show the chat island"),
+                tr("A click opens the chat, Esc hides it again"),
+                on,
+                Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Chat) } else { c.bar.order.push(Island::Chat) })),
+            );
+            l.section(tr("Past chats"));
+            l.button(tr("Kept chats"), &format!("{}", st.chats.list.len()), tr("Delete all"), Act::ChatClear);
+            l.note(tr("Chats are kept in this PC's Smooth folder, and sent only to the endpoint you chose. Endpoints on your own network may be plain http; the rest of Smooth only uses https."));
         }
         Page::Feeds => {
             l.section(tr("Weather"));

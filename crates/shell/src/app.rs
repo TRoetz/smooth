@@ -107,6 +107,7 @@ pub struct Unsaved {
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
+    pub chats: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -260,6 +261,7 @@ impl App {
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
+        st.chats = store::load(&file("chats.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -979,6 +981,7 @@ impl App {
                 st.in_use = v;
                 self.dirty |= topic::PRIVACY;
             }
+            Msg::ChatReply(id, result) => self.chat_reply(id, result),
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
@@ -1629,6 +1632,7 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
+            What::Chat => Island::Chat,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -1726,6 +1730,11 @@ impl App {
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Chat => {
+                self.load_chat_models();
+                self.st.drafts.entry(Field::Chat).or_default();
+                self.set_field(Some(Field::Chat));
+            }
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
@@ -1738,6 +1747,12 @@ impl App {
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
+                }
+                for (f, t) in [(Field::ChatSystem, &c.chat.system), (Field::ChatMax, &c.chat.max_tokens.to_string()), (Field::ModelsFile, &c.chat.models_file), (Field::ChatEditor, &c.chat.editor)] {
+                    self.st.drafts.insert(f, TextBox::new(t));
+                }
+                if matches!(w, What::Settings(Page::Chat)) {
+                    self.load_chat_models();
                 }
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
@@ -2163,6 +2178,9 @@ impl App {
         if was.ai != now.ai {
             self.after(Tick::Limits, 0);
         }
+        if was.chat != now.chat {
+            self.load_chat_models();
+        }
         if now.general.updates && !was.general.updates {
             self.look_for_update();
         }
@@ -2203,6 +2221,9 @@ impl App {
         }
         if u.screen {
             ok &= store::save(&file("screen.json"), &st.screen).is_ok();
+        }
+        if u.chats {
+            ok &= store::save(&file("chats.json"), &st.chats).is_ok();
         }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.

@@ -423,6 +423,41 @@ impl App {
                     util::run("explorer.exe", "", false);
                 }
             }),
+            Act::ChatOpen(id) => {
+                if self.st.chats.get(id).is_some() {
+                    self.st.chat_active = Some(id);
+                    self.dirty |= topic::CHAT;
+                }
+            }
+            Act::ChatSendToEditor(id, idx) => self.send_chat_to_editor(id, idx),
+            Act::ChatHistory => {
+                self.st.chat_history = !self.st.chat_history;
+                self.dirty |= topic::CHAT;
+            }
+            Act::ChatNew => {
+                self.st.chat_active = None;
+                self.st.chat_error = None;
+                self.st.drafts.insert(Field::Chat, TextBox::default());
+                self.dirty |= topic::CHAT | topic::EDIT;
+            }
+            Act::ChatClear => {
+                self.st.chats.list.clear();
+                self.st.chat_active = None;
+                self.chats_changed();
+            }
+            Act::ChatProvider(name) => {
+                let fallback = self.st.chat_models.iter().find(|p| p.name == name).filter(|p| p.model(&self.st.cfg.chat.model).is_none()).and_then(|p| p.models.first().map(|m| m.id.clone()));
+                self.set(|c| {
+                    c.chat.provider = name;
+                    if let Some(m) = fallback {
+                        c.chat.model = m;
+                    }
+                })
+            }
+            Act::ChatModel(provider, model) => self.set(|c| {
+                c.chat.provider = provider;
+                c.chat.model = model;
+            }),
         }
     }
 
@@ -523,6 +558,103 @@ impl App {
         self.after(Tick::Save, 500);
         self.dirty |= topic::AGENDA;
     }
+    fn chats_changed(&mut self) {
+        self.unsaved.chats = true;
+        self.after(Tick::Save, 500);
+        self.dirty |= topic::CHAT;
+    }
+    /// Read the providers out of the models file, if it is there. Keys are
+    /// kept only in memory, for the next request.
+    pub fn load_chat_models(&mut self) {
+        let path = if self.st.cfg.chat.models_file.trim().is_empty() {
+            std::env::var_os("USERPROFILE").map_or_else(|| std::path::PathBuf::from("~"), std::path::PathBuf::from).join(".omp").join("agent").join("models.yml")
+        } else {
+            std::path::PathBuf::from(self.st.cfg.chat.models_file.trim().trim_matches('"'))
+        };
+        self.st.chat_models = std::fs::read_to_string(&path).map(|t| smooth_core::chat::parse_models(&t)).unwrap_or_default();
+        // A default that the file no longer has is no default.
+        if smooth_core::chat::chosen(&self.st.chat_models, &self.st.cfg.chat.provider, &self.st.cfg.chat.model).is_none() {
+            if let Some(p) = self.st.chat_models.first() {
+                if let Some(m) = p.models.first() {
+                    let provider = p.name.clone();
+                    let model = m.id.clone();
+                    self.set(|c| {
+                        c.chat.provider = provider;
+                        c.chat.model = model;
+                    });
+                }
+            }
+        }
+        self.dirty |= topic::CHAT;
+    }
+    /// Send the composer text, starting a chat when there is none.
+    fn send_chat(&mut self, text: &str) {
+        if self.st.chat_busy || text.trim().is_empty() {
+            return;
+        }
+        let Some((provider, model)) = self.st.chat_endpoint().map(|(p, m)| (p.clone(), m.id.clone())) else {
+            self.st.chat_error = Some(tr("No endpoint chosen. Pick one in Settings → Chat.").to_string());
+            self.dirty |= topic::CHAT;
+            return;
+        };
+        let now = smooth_platform::util::local_now();
+        let id = match self.st.chat_active.and_then(|id| self.st.chats.get(id)) {
+            Some(_) => self.st.chat_active.unwrap(),
+            None => {
+                let id = self.st.chats.new(&provider.name, &model, now);
+                self.st.chat_active = Some(id);
+                id
+            }
+        };
+        let history = {
+            let Some(chat) = self.st.chats.get_mut(id) else { return };
+            chat.provider = provider.name.clone();
+            chat.model = model.clone();
+            chat.updated = now;
+            chat.messages.push(smooth_core::chat::Message { role: "user".into(), text: text.trim().to_string(), at: now });
+            chat.title_from_first();
+            chat.messages.clone()
+        };
+        self.st.chat_busy = true;
+        self.st.chat_error = None;
+        self.chats_changed();
+        jobs::chat(&self.link, id, provider, model, history, self.st.cfg.chat.system.clone(), self.st.cfg.chat.max_tokens);
+    }
+    /// A reply, for whichever chat it was asked in.
+    /// Write one answer, as Markdown, to a file and open it in the editor
+    /// from Settings → Chat (or the default .md program).
+    fn send_chat_to_editor(&mut self, id: u64, idx: usize) {
+        let Some(text) = self.st.chats.get(id).and_then(|c| c.messages.get(idx)).filter(|m| m.role == "assistant").map(|m| m.text.clone()) else { return };
+        let dir = util::data_dir().join("chats");
+        let path = dir.join(format!("chat-{id}-{idx}.md"));
+        if std::fs::create_dir_all(&dir).is_err() || std::fs::write(&path, text).is_err() {
+            self.say(tr("Could not open the editor"), tr("The answer could not be written to a file"));
+            return;
+        }
+        let editor = self.st.cfg.chat.editor.trim().to_string();
+        let ok = if editor.is_empty() { util::edit(&path.to_string_lossy()) } else { util::run(&editor, &path.to_string_lossy(), false) };
+        if ok {
+            self.say(tr("Sent to your editor"), &path.to_string_lossy());
+        } else {
+            self.say(tr("Could not open the editor"), &editor);
+        }
+    }
+    pub fn chat_reply(&mut self, id: u64, result: Result<String, String>) {
+        self.st.chat_busy = false;
+        match result {
+            Ok(text) => {
+                if let Some(chat) = self.st.chats.get_mut(id) {
+                    chat.updated = smooth_platform::util::local_now();
+                    chat.messages.push(smooth_core::chat::Message { role: "assistant".into(), text, at: chat.updated });
+                }
+                self.chats_changed();
+            }
+            Err(e) => {
+                self.st.chat_error = Some(e);
+                self.dirty |= topic::CHAT;
+            }
+        }
+    }
 
     /// Enter in a field, or the button next to it.
     pub fn submit(&mut self, f: Field) {
@@ -607,7 +739,14 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
+            Field::Chat => {
+                if !text.is_empty() {
+                    self.send_chat(&text);
+                }
+                clear(self);
+            }
             Field::Name | Field::Font | Field::Github => self.set_field(None),
+            _ => {}
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -622,6 +761,17 @@ impl App {
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();
                 self.set(|c| c.feeds.github = name)
             }
+            Field::ChatSystem => self.set(|c| c.chat.system = t),
+            Field::ChatMax => {
+                if let Ok(n) = t.parse::<u32>() {
+                    self.set(|c| c.chat.max_tokens = n);
+                }
+            }
+            Field::ModelsFile => {
+                let from = t.trim().trim_matches('"').to_string();
+                self.set(|c| c.chat.models_file = from);
+            }
+            Field::ChatEditor => self.set(|c| c.chat.editor = t),
             _ => {}
         }
     }

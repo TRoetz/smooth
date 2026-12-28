@@ -156,6 +156,13 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.push(bad(g::DELETE, tr("Delete"), Act::StashDelete(*id)));
             v
         }
+        Menu::ChatProvider => {
+            st.chat_models.iter().filter(|p| !p.base_url.is_empty()).map(|p| i(if st.cfg.chat.provider == p.name { g::CHECK } else { NONE }, &p.name, Act::ChatProvider(p.name.clone()))).collect()
+        }
+        Menu::ChatModel => {
+            let Some(p) = st.chat_models.iter().find(|p| p.name == st.cfg.chat.provider) else { return vec![] };
+            p.models.iter().map(|m| i(if st.cfg.chat.model == m.id { g::CHECK } else { NONE }, &m.label(), Act::ChatModel(p.name.clone(), m.id.clone()))).collect()
+        }
     }
 }
 

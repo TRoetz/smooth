@@ -105,6 +105,8 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    /// Talk to an AI endpoint from the bar.
+    Chat,
 }
 
 impl Island {
@@ -122,6 +124,7 @@ impl Island {
         Island::Wallpaper,
         Island::Tray,
         Island::ShowDesktop,
+        Island::Chat,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -142,6 +145,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub chat: ChatCfg,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -302,6 +306,25 @@ pub struct Ai {
     pub accounts: BTreeMap<String, Seat>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatCfg {
+    /// A `models.yml` of the kind omp reads. Empty means
+    /// `~/.omp/agent/models.yml`.
+    pub models_file: String,
+    /// The default endpoint, chosen in Settings → Chat. Keys stay in the
+    /// models file; only the names are kept here.
+    pub provider: String,
+    pub model: String,
+    pub system: String,
+    /// 0 means the model's own limit.
+    pub max_tokens: u32,
+    /// The program that opens an answer when it is sent there: a path or a
+    /// name on the PATH, e.g. `notepad.exe` or `code`. Empty means the
+    /// default `.md` program.
+    pub editor: String,
+}
+
 impl Default for General {
     fn default() -> Self {
         Self {
@@ -340,7 +363,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai, Chat],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -395,6 +418,12 @@ impl Default for Ai {
         Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
+
+impl Default for ChatCfg {
+    fn default() -> Self {
+        Self { models_file: String::new(), provider: String::new(), model: String::new(), system: String::new(), max_tokens: 2048, editor: String::new() }
+    }
+}
 impl Ai {
     /// What to show for a limit of which this share, 0–1, is used.
     pub fn shown(&self, used: f32) -> f32 {
@@ -435,6 +464,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            chat: section(&t, "chat"),
         };
         c.repair();
         c
@@ -462,6 +492,7 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.chat.max_tokens = self.chat.max_tokens.min(262_144);
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
