@@ -212,6 +212,7 @@ impl Chats {
     pub fn get_mut(&mut self, id: u64) -> Option<&mut Chat> {
         self.list.iter_mut().find(|c| c.id == id)
     }
+    #[allow(clippy::new_ret_no_self)]
     /// A new chat at the head of the list; ids never repeat in one list.
     pub fn new(&mut self, provider: &str, model: &str, now: i64) -> u64 {
         let id = self.list.iter().map(|c| c.id).max().unwrap_or(0) + 1;

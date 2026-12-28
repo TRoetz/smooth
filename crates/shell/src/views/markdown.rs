@@ -176,13 +176,7 @@ pub fn draw(ui: &mut Ui, layout: &Layout, mut a: smooth_core::Rect) {
                     let mut x = a.x + PAD_X;
                     for span in &line.spans {
                         let w = ui.p.measure(&span.text, line.size, if span.bold { 600 } else { line.weight });
-                        let col = if span.code {
-                            c.accent
-                        } else if span.link.is_some() {
-                            c.accent
-                        } else {
-                            c.text
-                        };
+                        let col = if span.code || span.link.is_some() { c.accent } else { c.text };
                         ui.p.text(
                             &span.text,
                             rect(x, a.y, w.max(1.0), line.h),
@@ -331,8 +325,8 @@ impl Flow {
             visiting.pop();
             d
         }
-        for i in 0..nodes.len() {
-            nodes[i].depth = depth(&edges, i, &mut Vec::new());
+        for (i, node) in nodes.iter_mut().enumerate() {
+            node.depth = depth(&edges, i, &mut Vec::new());
         }
         // Column within each row, in first-seen order.
         let mut seen: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
@@ -359,7 +353,7 @@ impl Flow {
             let (x2, y2) = (t.x + t.w / 2.0, t.y);
             ui.p.line(x1, y1, x2, y2, 1.5, if e.dashed { c.dim } else { c.text });
             // Arrowhead.
-            let ang = ((y2 - y1).atan2(x2 - x1)) as f32;
+            let ang = (y2 - y1).atan2(x2 - x1);
             for sgn in [-0.45f32, 0.45] {
                 let a2 = ang + sgn;
                 ui.p.line(x2, y2, x2 - 8.0 * a2.cos(), y2 - 8.0 * a2.sin(), 1.5, c.text);
